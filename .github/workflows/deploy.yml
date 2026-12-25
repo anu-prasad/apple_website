@@ -1,0 +1,70 @@
+
+name: Build and Deploy React Website
+
+on:
+  push:
+    branches:
+      - main
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: production-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    name: Build and Deploy
+    runs-on: self-hosted
+
+    env:
+      IMAGE_NAME: ghcr.io/anu-prasad/apple-website
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Login to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Build Docker image
+        run: |
+          docker build \
+            -t "$IMAGE_NAME:$GITHUB_SHA" \
+            -t "$IMAGE_NAME:latest" .
+
+      - name: Push Docker image
+        run: |
+          docker push "$IMAGE_NAME:$GITHUB_SHA"
+          docker push "$IMAGE_NAME:latest"
+
+      - name: Deploy container
+        run: |
+          docker pull "$IMAGE_NAME:$GITHUB_SHA"
+
+          docker rm -f apple-website || true
+
+          docker run -d \
+            --name apple-website \
+            --restart unless-stopped \
+            -p 8081:80 \
+            "$IMAGE_NAME:$GITHUB_SHA"
+
+      - name: Verify deployment
+        run: |
+          for i in {1..15}; do
+            if curl -fsS http://localhost:8081/ > /dev/null; then
+              echo "Deployment successful!"
+              exit 0
+            fi
+            sleep 2
+          done
+
+          echo "Deployment health check failed"
+          exit 1
